@@ -1,0 +1,53 @@
+default_workflow_ref: patient-intake
+
+workflows:
+  - id: patient-intake
+    name: "Full Patient Intake Pipeline"
+    description: >
+      Complete patient intake automation: form parsing → insurance verification →
+      history review → triage scoring (ESI 1-5) → provider matching →
+      appointment scheduling → intake packet assembly.
+      ESI 1-2 cases route through a manual provider sign-off gate before matching.
+    phases:
+      - intake-parse
+      - insurance-verify
+      - history-review
+      - triage-score:
+          on_verdict:
+            esi-1:
+              target: provider-sign-off
+            esi-2:
+              target: provider-sign-off
+            esi-3:
+              target: match-provider
+            esi-4:
+              target: match-provider
+            esi-5:
+              target: match-provider
+          max_rework_attempts: 2
+      - provider-sign-off:
+          on_verdict:
+            approve:
+              target: match-provider
+            rework:
+              target: triage-score
+      - match-provider
+      - schedule-appointment
+      - compile-packet
+    post_success:
+      merge:
+        strategy: squash
+        target_branch: main
+        create_pr: true
+        auto_merge: true
+        cleanup_worktree: true
+
+  - id: quick-triage
+    name: "Quick Triage Assessment"
+    description: >
+      Lightweight triage-only workflow for rapid ESI scoring without the full
+      insurance verification and provider matching pipeline. Useful for screening
+      incoming patients before full intake is complete.
+    phases:
+      - intake-parse
+      - triage-score

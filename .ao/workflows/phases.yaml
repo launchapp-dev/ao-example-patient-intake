@@ -1,0 +1,319 @@
+phases:
+  intake-parse:
+    mode: agent
+    agent: intake-coordinator
+    directive: |
+      Process the patient intake form located at input/sample-intake-form.md.
+
+      Steps:
+      1. Read the intake form file using the filesystem MCP
+      2. Extract all patient data fields: demographics, chief complaint, symptoms,
+         insurance information, emergency contacts, any listed medications or allergies
+      3. Validate that required fields are present (name, date of birth, chief complaint)
+      4. Normalize date formats to YYYY-MM-DD and phone numbers to (XXX) XXX-XXXX
+      5. Flag any missing or ambiguous fields with needs_clarification markers
+
+      Write two output files:
+      - workspace/patient-data.json — complete structured patient record
+      - workspace/intake-summary.json — abbreviated quick-reference record
+
+      The intake-summary.json must include: patient_name, dob, age_years, chief_complaint,
+      symptom_onset, pain_level (if stated), insurance_carrier, insurance_member_id,
+      and any flags array.
+    capabilities:
+      mutates_state: true
+      writes_files: true
+    output_contract:
+      required_fields:
+        - workspace/patient-data.json
+        - workspace/intake-summary.json
+
+  insurance-verify:
+    mode: agent
+    agent: insurance-verifier
+    directive: |
+      Verify the patient's insurance coverage using the data from the intake phase.
+
+      Steps:
+      1. Read workspace/patient-data.json to get insurance details (carrier, plan, member ID)
+      2. Read config/insurance-plans.yaml for the plan database
+      3. Locate the patient's plan in the database by carrier + plan name
+      4. Determine: plan status, in-network status, copay, deductible, prior auth requirements
+      5. Apply all flag conditions: EXPIRED, INACTIVE, OUT_OF_NETWORK, MISSING_INFO,
+         PRIOR_AUTH_REQUIRED, DEDUCTIBLE_NOT_MET
+      6. Write workspace/insurance-verification.json with full verification results
+
+      If the plan is not found in config/insurance-plans.yaml, record status as UNVERIFIED
+      and add MISSING_INFO flag — do not fabricate coverage details.
+    capabilities:
+      mutates_state: true
+      writes_files: true
+    output_contract:
+      required_fields:
+        - workspace/insurance-verification.json
+
+  history-review:
+    mode: agent
+    agent: history-reviewer
+    directive: |
+      Perform a comprehensive medical history review for the incoming patient.
+
+      Steps:
+      1. Read workspace/patient-data.json for patient demographics and any history
+         fields captured in the intake form
+      2. Check if input/medical-history/ directory exists and read any files present
+         (sample-history.md or other records)
+      3. Compile: chronic conditions, surgical history, current medications, allergies
+         (with reaction types), family history flags, substance use
+      4. Identify any drug-drug interactions between current medications and likely
+         first-line treatments for the chief complaint
+      5. Identify contraindications to common interventions
+      6. Assign complexity score: SIMPLE, MODERATE, or COMPLEX per the scoring rubric
+      7. Write workspace/history-review.json
+
+      If no prior medical history is available, document as "No prior records on file"
+      and note that complexity assessment is based solely on intake form data.
+    capabilities:
+      mutates_state: true
+      writes_files: true
+    output_contract:
+      required_fields:
+        - workspace/history-review.json
+
+  triage-score:
+    mode: agent
+    agent: triage-nurse
+    directive: |
+      Perform an ESI triage assessment for the patient and issue a severity verdict.
+
+      Steps:
+      1. Read workspace/intake-summary.json — review chief complaint and symptoms
+      2. Read workspace/history-review.json — review relevant history and complexity
+      3. Read workspace/insurance-verification.json — note any barriers to care
+      4. Use the sequential-thinking MCP to work through the ESI decision tree:
+         - Step 1: Is the patient dying right now? → ESI 1
+         - Step 2: Is this a high-risk situation / severe pain / altered mental status? → ESI 2
+         - Step 3: Count resources required → ESI 3 (2+ resources), ESI 4 (1), ESI 5 (0)
+      5. Document your full clinical reasoning
+      6. Write workspace/triage-assessment.json
+
+      You MUST issue exactly one verdict corresponding to the ESI level assigned:
+      - verdict: esi-1  (Resuscitation — life-threatening)
+      - verdict: esi-2  (Emergent — high-risk/severe)
+      - verdict: esi-3  (Urgent — stable, multi-resource)
+      - verdict: esi-4  (Less Urgent — stable, one resource)
+      - verdict: esi-5  (Non-Urgent — no resources needed)
+
+      Include reasoning in both the JSON file and in your verdict explanation.
+    capabilities:
+      mutates_state: true
+      writes_files: true
+    decision_contract:
+      required_fields:
+        - verdict
+        - reasoning
+      valid_verdicts:
+        - esi-1
+        - esi-2
+        - esi-3
+        - esi-4
+        - esi-5
+    output_contract:
+      required_fields:
+        - workspace/triage-assessment.json
+
+  provider-sign-off:
+    mode: manual
+    directive: |
+      *** URGENT TRIAGE CASE — PROVIDER REVIEW REQUIRED ***
+
+      This patient has been scored ESI 1 or ESI 2 (Emergent/Resuscitation).
+      A supervising provider must review the triage assessment before proceeding.
+
+      Please review:
+      - workspace/triage-assessment.json — ESI score and clinical reasoning
+      - workspace/intake-summary.json — patient presenting complaint
+      - workspace/history-review.json — relevant medical history
+
+      Decision options:
+      - approve: Confirm triage score and proceed to provider matching
+      - rework: Return triage for reassessment (explain reason in notes)
+      - escalate: Redirect patient to emergency department immediately
+
+      Note: For ESI 1 cases, ensure emergency services have been contacted if needed
+      before approving continuation of this workflow.
+
+  match-provider:
+    mode: agent
+    agent: provider-matcher
+    directive: |
+      Match the patient to the most appropriate available provider.
+
+      Steps:
+      1. Read workspace/triage-assessment.json — ESI level, resource needs, disposition
+      2. Read workspace/history-review.json — complexity score, specialty needs
+      3. Read workspace/insurance-verification.json — in-network status and plan details
+      4. Read workspace/patient-data.json — patient preferences, existing PCP
+      5. Read config/providers.yaml — provider directory
+
+      Apply matching criteria in priority order:
+      1. Clinical specialty match (highest priority)
+      2. Insurance in-network status
+      3. Complexity-appropriate slot duration
+      4. Patient language preference (if stated)
+      5. Established care preference (existing PCP first if in-network)
+      6. Availability urgency (ESI 3 = within 48h, ESI 4-5 = routine)
+
+      Write workspace/provider-match.json with recommended_provider, top 2 alternatives,
+      match_score (0-100) per provider, match_reasoning, and scheduling_priority.
+    capabilities:
+      mutates_state: true
+      writes_files: true
+    output_contract:
+      required_fields:
+        - workspace/provider-match.json
+
+  schedule-appointment:
+    mode: agent
+    agent: scheduler
+    directive: |
+      Generate an appointment recommendation and patient preparation instructions.
+
+      Steps:
+      1. Read workspace/provider-match.json — recommended provider and scheduling priority
+      2. Read workspace/triage-assessment.json — ESI level and resource predictions
+      3. Read workspace/history-review.json — complexity score for visit duration
+      4. Read workspace/patient-data.json — patient contact info and preferences
+      5. Determine appointment type, duration, urgency window, and location type
+      6. Generate complete patient prep instructions covering:
+         - Documents to bring
+         - Dietary/medication instructions
+         - Arrival and check-in guidance
+         - What to expect
+      7. Write workspace/appointment.json
+
+      Duration guidelines:
+      - SIMPLE + ESI 4-5 = 15-30 minutes
+      - MODERATE + ESI 3 = 45 minutes
+      - COMPLEX or ESI 1-2 = 60-90 minutes
+
+      Urgency windows:
+      - ESI 1-2: same-day (post-provider sign-off)
+      - ESI 3: within 24-48 hours
+      - ESI 4-5: within 1 week (routine)
+    capabilities:
+      mutates_state: true
+      writes_files: true
+    output_contract:
+      required_fields:
+        - workspace/appointment.json
+
+  compile-packet:
+    mode: command
+    directive: |
+      Assemble all workspace outputs into a final patient intake packet in the output/ directory.
+    command:
+      program: bash
+      args:
+        - "-c"
+        - |
+          set -e
+          mkdir -p output
+
+          # Combine all workspace JSON files into the intake packet
+          node -e "
+          const fs = require('fs');
+          const path = require('path');
+
+          const read = (f) => {
+            try { return JSON.parse(fs.readFileSync(f, 'utf8')); }
+            catch(e) { return { error: 'file not found: ' + f }; }
+          };
+
+          const packet = {
+            generated_at: new Date().toISOString(),
+            patient: read('workspace/patient-data.json'),
+            intake_summary: read('workspace/intake-summary.json'),
+            insurance: read('workspace/insurance-verification.json'),
+            history: read('workspace/history-review.json'),
+            triage: read('workspace/triage-assessment.json'),
+            provider_match: read('workspace/provider-match.json'),
+            appointment: read('workspace/appointment.json')
+          };
+
+          fs.writeFileSync('output/intake-packet.json', JSON.stringify(packet, null, 2));
+          console.log('intake-packet.json written');
+
+          // Patient-facing summary
+          const appt = packet.appointment;
+          const pt = packet.intake_summary;
+          const prov = packet.provider_match && packet.provider_match.recommended_provider;
+          const summary = [
+            '# Your Appointment Summary',
+            '',
+            '**Patient:** ' + (pt.patient_name || 'Unknown'),
+            '**Appointment Type:** ' + ((appt && appt.appointment_type) || 'TBD'),
+            '**Duration:** ' + ((appt && appt.duration_minutes) || '?') + ' minutes',
+            '**Urgency:** ' + ((appt && appt.urgency_window) || 'To be confirmed'),
+            '**Provider:** ' + (prov ? (prov.name || JSON.stringify(prov)) : 'To be assigned'),
+            '',
+            '## Preparation Instructions',
+            ''
+          ].join('\n');
+
+          const prepSections = appt && appt.prep_instructions ? [
+            '### Documents to Bring',
+            (appt.prep_instructions.documents || []).map(d => '- ' + d).join('\n'),
+            '',
+            '### Dietary Instructions',
+            (appt.prep_instructions.dietary || []).map(d => '- ' + d).join('\n'),
+            '',
+            '### Medication Instructions',
+            (appt.prep_instructions.medications || []).map(d => '- ' + d).join('\n'),
+            '',
+            '### Arrival Instructions',
+            (appt.prep_instructions.arrival || []).map(d => '- ' + d).join('\n'),
+          ].join('\n') : 'See your care team for preparation details.';
+
+          fs.writeFileSync('output/patient-summary.md', summary + prepSections + '\n');
+          console.log('patient-summary.md written');
+
+          // Provider-facing brief
+          const brief = [
+            '# Provider Clinical Brief',
+            '',
+            '**Patient:** ' + (pt.patient_name || 'Unknown') + ' | DOB: ' + (pt.dob || 'Unknown'),
+            '**Chief Complaint:** ' + (pt.chief_complaint || 'Not specified'),
+            '**ESI Level:** ' + (packet.triage.esi_level || '?'),
+            '**Complexity:** ' + (packet.history.complexity_score || 'Unknown'),
+            '',
+            '## Triage Assessment',
+            packet.triage.clinical_reasoning || 'See triage-assessment.json',
+            '',
+            '## Insurance',
+            'Status: ' + (packet.insurance.plan_status || 'Unknown'),
+            'In-Network: ' + (packet.insurance.in_network ? 'Yes' : 'No'),
+            'Prior Auth Required: ' + (packet.insurance.prior_auth_required ? 'Yes' : 'No'),
+            '',
+            '## Relevant History',
+            packet.history.history_notes || 'See history-review.json',
+            '',
+            '## Drug Interaction Flags',
+            ((packet.history.drug_interaction_flags || []).map(f => '- ' + f).join('\n') || 'None'),
+          ].join('\n');
+
+          fs.writeFileSync('output/provider-brief.md', brief + '\n');
+          console.log('provider-brief.md written');
+
+          // Manifest
+          const manifest = {
+            generated_at: new Date().toISOString(),
+            subject_title: '{{subject_title}}',
+            files: ['intake-packet.json', 'patient-summary.md', 'provider-brief.md']
+          };
+          fs.writeFileSync('output/manifest.json', JSON.stringify(manifest, null, 2));
+          console.log('manifest.json written');
+          console.log('Packet assembly complete.');
+          "
+      cwd_mode: project_root
+      timeout_secs: 60

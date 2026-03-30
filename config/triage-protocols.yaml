@@ -1,0 +1,120 @@
+esi_levels:
+  1:
+    name: Resuscitation
+    description: "Requires immediate life-saving intervention"
+    disposition: "Immediate physician assessment, resuscitation bay"
+    examples:
+      - Cardiac arrest / pulselessness
+      - Respiratory failure / apnea
+      - Unresponsive / GCS < 8
+      - Active seizure (not resolving)
+      - Massive hemorrhage
+      - Anaphylaxis with airway compromise
+      - Severe hemodynamic instability (SBP < 70)
+    vital_sign_triggers:
+      - "SpO2 < 85%"
+      - "RR < 6 or > 36 breaths/min"
+      - "HR > 150 or < 40 bpm"
+      - "SBP < 70 mmHg"
+    typical_resources:
+      - "Immediate IV access"
+      - "Airway management (intubation)"
+      - "Continuous cardiac monitoring"
+      - "Emergency labs and imaging"
+
+  2:
+    name: Emergent
+    description: "High-risk situation or altered mental status or severe pain"
+    disposition: "Rapid physician assessment within 15 minutes"
+    examples:
+      - Chest pain with diaphoresis (suspected MI)
+      - Stroke symptoms (FAST positive)
+      - Severe pain 8-10/10 unresponsive to initial measures
+      - Altered mental status (confused, lethargic) without clear cause
+      - Active suicidal ideation with plan
+      - High fever (>104°F) with altered mental status
+      - Severe allergic reaction (hives, mild stridor)
+      - Fracture with neurovascular compromise
+      - Ectopic pregnancy with hemodynamic instability
+    high_risk_conditions:
+      - "New onset neurological deficit"
+      - "Immunocompromised with fever"
+      - "Oncology patient with fever"
+      - "Diabetic with altered mental status"
+      - "Pregnancy with active bleeding"
+    pain_threshold: ">= 8/10 with functional impairment"
+
+  3:
+    name: Urgent
+    description: "Stable vital signs but requires two or more distinct resources"
+    disposition: "Physician assessment within 30-60 minutes"
+    examples:
+      - Abdominal pain requiring workup (labs + imaging)
+      - Moderate asthma exacerbation (treating, responsive)
+      - Headache with fever requiring LP workup
+      - Cellulitis requiring IV antibiotics
+      - Chest pain low-risk (needs ECG + troponin)
+      - Back injury with neurological symptoms (needs imaging)
+      - Dehydration requiring IV fluids + labs
+      - Moderate allergic reaction requiring IV medication
+    resource_examples:
+      - "Labs (CBC, CMP, cultures)"
+      - "IV access and medications"
+      - "CT scan or MRI"
+      - "Specialist consultation"
+      - "Complex wound care"
+      - "IV fluid resuscitation"
+    resource_count_threshold: ">= 2 predicted resources"
+
+  4:
+    name: Less Urgent
+    description: "Stable, requires one distinct resource"
+    disposition: "Physician assessment within 1-2 hours"
+    examples:
+      - Uncomplicated UTI (urinalysis only)
+      - Simple laceration requiring sutures
+      - Ankle sprain (X-ray only)
+      - Ear infection (exam only, possible prescription)
+      - Prescription refill with one necessary test
+      - Simple abrasion requiring wound care
+      - Minor rash without systemic symptoms
+    resource_examples:
+      - "Urinalysis or point-of-care test"
+      - "X-ray"
+      - "Simple procedure (sutures, foreign body removal)"
+      - "Single prescription"
+
+  5:
+    name: Non-Urgent
+    description: "Stable, no resources anticipated"
+    disposition: "Physician assessment within 2-4 hours or redirect to appropriate setting"
+    examples:
+      - Upper respiratory infection (no red flags) — patient education
+      - Prescription refill only
+      - Medical paperwork / clearance note
+      - Stable chronic condition routine follow-up
+      - Minor skin complaint (history and exam only)
+    notes: "Consider redirecting ESI 5 cases to primary care or telehealth if available"
+
+vital_sign_danger_zones:
+  pediatric_adjustments: true
+  adult:
+    heart_rate_low: 50
+    heart_rate_high: 120
+    respiratory_rate_low: 10
+    respiratory_rate_high: 24
+    spo2_low: 94
+    systolic_bp_low: 90
+    systolic_bp_high: 180
+    temperature_high_f: 103.0
+    temperature_low_f: 96.8
+    gcs_concerning: 13
+
+decision_tree:
+  step_1: "Is patient dying right now? Cardiac arrest, apnea, severe hemodynamic collapse → ESI 1"
+  step_2: "Is this a high-risk situation? AMS, severe pain, high-risk chief complaint → ESI 2"
+  step_3: "How many resources will this patient need?"
+  step_3a: "2+ resources → ESI 3"
+  step_3b: "1 resource → ESI 4"
+  step_3c: "0 resources → ESI 5"
+  step_4: "Check vitals — vital sign abnormality can escalate ESI 4-5 to ESI 3"
